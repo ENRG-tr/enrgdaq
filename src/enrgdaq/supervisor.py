@@ -27,6 +27,8 @@ from enrgdaq.daq.alert.base import DAQJobAlert
 from enrgdaq.daq.base import DAQJobProcess, _create_queue
 from enrgdaq.daq.daq_job import (
     SUPERVISOR_CONFIG_FILE_NAME,
+    build_daq_job,
+    hash_config,
     load_daq_jobs,
     rebuild_daq_job,
     start_daq_job,
@@ -36,10 +38,12 @@ from enrgdaq.daq.models import (
     DAQJobInfo,
     DAQJobMessageStop,
 )
+from enrgdaq.daq.reload import find_unstable_paths, plan_reload, scan_config_dir
 from enrgdaq.daq.store.base import DAQJobStore
 from enrgdaq.daq.topics import Topic
 from enrgdaq.message_broker import MessageBroker
 from enrgdaq.models import (
+    ReloadResult,
     RestartScheduleInfo,
     SupervisorConfig,
     SupervisorInfo,
@@ -75,6 +79,15 @@ class RestartDAQJobSchedule:
     restart_at: datetime
 
 
+@dataclass
+class PendingDAQJobStop:
+    """A job the supervisor asked to stop, optionally with a job to start once it has exited."""
+
+    daq_job_process: DAQJobProcess
+    deadline: datetime
+    replacement: DAQJobProcess | None = None
+
+
 class Supervisor:
     """
     Supervisor class responsible for managing DAQ job threads, handling their lifecycle,
@@ -95,6 +108,9 @@ class Supervisor:
         _daq_jobs_to_load (list[DAQJobProcess] | None): List of DAQ jobs to load.
         _daq_job_config_path (str): Path to the DAQ job configuration file.
         _psutil_process_cache (dict[int, psutil.Process]): Cache for process information.
+        _jobs_lock (threading.RLock): Guards the job lists against concurrent hot reloads from the CNC thread.
+        _pending_stops (list[PendingDAQJobStop]): Jobs being stopped by hot reload, with their replacements.
+        last_reload (ReloadResult | None): Result of the last config reload that changed something.
     """
 
     config: SupervisorConfig | None
@@ -112,6 +128,15 @@ class Supervisor:
     _daq_jobs_to_load: list[DAQJobProcess] | None
     _daq_job_config_path: str
     _psutil_process_cache: dict[int, psutil.Process]
+    _jobs_lock: threading.RLock
+    _pending_stops: list[PendingDAQJobStop]
+    _last_config_scan_time: datetime
+    _previous_config_scan: dict[str, str] | None
+    _failed_config_hashes: dict[str, str]
+    _suppressed_config_hashes: dict[str, str]
+    _supervisor_config_hash: str | None
+    _warned_supervisor_config_hash: str | None
+    last_reload: ReloadResult | None
 
     def __init__(
         self,
@@ -120,6 +145,14 @@ class Supervisor:
         daq_job_config_path: str = "configs/",
     ):
         self._daq_job_config_path = daq_job_config_path
+        self._jobs_lock = threading.RLock()
+        self._pending_stops = []
+        self._last_config_scan_time = datetime.min
+        self._previous_config_scan = None
+        self._failed_config_hashes = {}
+        self._suppressed_config_hashes = {}
+        self._warned_supervisor_config_hash = None
+        self.last_reload = None
         self._log_queue = _create_queue()
         self._log_listener = None
         self._logger = logging.getLogger()
@@ -128,6 +161,7 @@ class Supervisor:
             self.config = self._load_supervisor_config()
         else:
             self.config = config
+        self._supervisor_config_hash = self._read_supervisor_config_hash()
 
         self._daq_jobs_to_load = daq_job_processes
         self.daq_job_processes = []
@@ -264,9 +298,16 @@ class Supervisor:
 
         # Start threads from user-provided daq jobs, or by
         # reading the config files like usual
-        jobs_to_start = daq_jobs_to_load or load_daq_jobs(
-            self._daq_job_config_path, self.config.info
-        )
+        if daq_jobs_to_load:
+            jobs_to_start = daq_jobs_to_load
+        elif self._is_hot_reload_enabled():
+            # With hot reload, a broken file should not take the supervisor down;
+            # it is skipped now and retried once it changes.
+            jobs_to_start = load_daq_jobs(
+                self._daq_job_config_path, self.config.info, skip_invalid=True
+            )
+        else:
+            jobs_to_start = load_daq_jobs(self._daq_job_config_path, self.config.info)
 
         for job in jobs_to_start:
             job.log_queue = self._log_queue
@@ -274,7 +315,14 @@ class Supervisor:
             job.zmq_xsub_url = self.supervisor_xsub_url
 
         started_jobs = start_daq_jobs(jobs_to_start)
-        self.daq_job_processes.extend(started_jobs)
+        with self._jobs_lock:
+            self.daq_job_processes.extend(started_jobs)
+
+    def _prepare_daq_job_process(self, daq_job_process: DAQJobProcess):
+        """Points a job at this supervisor's log queue and message broker."""
+        daq_job_process.log_queue = self._log_queue
+        daq_job_process.zmq_xpub_url = self.supervisor_xpub_url
+        daq_job_process.zmq_xsub_url = self.supervisor_xsub_url
 
     def run(self):
         """
@@ -323,20 +371,28 @@ class Supervisor:
         A single iteration of the supervisor's main loop.
         """
 
-        # Remove dead threads
-        dead_processes = [
-            t for t in self.daq_job_processes if t.process and not t.process.is_alive()
-        ]
-        # Clean up dead threads
-        self.daq_job_processes = [
-            t for t in self.daq_job_processes if t not in dead_processes
-        ]
+        with self._jobs_lock:
+            # Remove dead threads
+            dead_processes = [
+                t
+                for t in self.daq_job_processes
+                if t.process and not t.process.is_alive()
+            ]
+            # Clean up dead threads
+            self.daq_job_processes = [
+                t for t in self.daq_job_processes if t not in dead_processes
+            ]
 
-        # Get restart schedules for dead jobs
-        self.restart_schedules.extend(self.get_restart_schedules(dead_processes))
+            # Get restart schedules for dead jobs
+            self.restart_schedules.extend(self.get_restart_schedules(dead_processes))
 
-        # Restart jobs that have stopped or are scheduled to restart
-        self.restart_daq_jobs()
+            # Restart jobs that have stopped or are scheduled to restart
+            self.restart_daq_jobs()
+
+            # Start replacements for jobs that hot reload stopped
+            self._process_pending_stops()
+
+        self._poll_config_changes()
 
     def get_status(self) -> SupervisorStatus:
         """
@@ -362,6 +418,7 @@ class Supervisor:
                 )
                 for sched in self.restart_schedules
             ],
+            last_reload=self.last_reload,
         )
 
     def get_restart_schedules(
@@ -379,6 +436,10 @@ class Supervisor:
 
         res: list[RestartDAQJobSchedule] = []
         for process in dead_processes:
+            # Jobs stopped on purpose (e.g. by hot reload) are not restarted
+            if process.stop_requested is True:
+                continue
+
             # Skip processes that should not be restarted on crash
             if not process.restart_on_crash:
                 self._logger.info(
@@ -430,6 +491,305 @@ class Supervisor:
         self.restart_schedules = [
             x for x in self.restart_schedules if x not in schedules_to_remove
         ]
+
+    def _is_hot_reload_enabled(self) -> bool:
+        hot_reload = getattr(self.config, "hot_reload", None)
+        return getattr(hot_reload, "enabled", False) is True
+
+    def _poll_config_changes(self):
+        """Runs a debounced config reload if hot reload is enabled and the poll interval has passed."""
+        if not self._is_hot_reload_enabled():
+            return
+        assert self.config is not None
+
+        now = datetime.now()
+        elapsed = (now - self._last_config_scan_time).total_seconds()
+        if elapsed < self.config.hot_reload.poll_interval_seconds:
+            return
+        self._last_config_scan_time = now
+
+        try:
+            self.reload_configs(debounce=True)
+        except Exception as e:
+            self._logger.error(f"Error while hot reloading configs: {e}", exc_info=True)
+
+    def _managed_daq_job_processes(self) -> list[DAQJobProcess]:
+        """
+        Jobs that hot reload compares with the config files: running jobs that are
+        not being stopped, crashed jobs waiting for a restart, and replacements
+        waiting for their predecessor to exit.
+        """
+        managed = [p for p in self.daq_job_processes if p.stop_requested is not True]
+        managed.extend(s.daq_job_process for s in self.restart_schedules)
+        managed.extend(
+            s.replacement for s in self._pending_stops if s.replacement is not None
+        )
+        return managed
+
+    def reload_configs(
+        self, dry_run: bool = False, debounce: bool = False
+    ) -> ReloadResult:
+        """
+        Applies changes in the DAQ job config directory without restarting the supervisor.
+
+        New files start a job, changed files restart their job with the new config,
+        and removed files stop their job. A file that fails to load is reported in
+        `errors` and its old job keeps running. Jobs that did not come from a config
+        file (e.g. CNC custom jobs) are left alone.
+
+        Args:
+            dry_run (bool): Only compute what would change.
+            debounce (bool): Ignore files that changed since the previous debounced scan,
+                so half-written files are not acted on. Used by polling.
+
+        Returns:
+            ReloadResult: What was (or would be) added, changed, removed, and any errors.
+        """
+        assert self.config is not None
+
+        with self._jobs_lock:
+            on_disk = scan_config_dir(self._daq_job_config_path)
+            current_hashes = {path: snap.hash for path, snap in on_disk.items()}
+
+            ignore_paths: set[str] = set()
+            if debounce:
+                ignore_paths = find_unstable_paths(
+                    self._previous_config_scan, current_hashes
+                )
+                self._previous_config_scan = current_hashes
+
+            # Forget errors and manual stops for files that no longer exist
+            for remembered in (
+                self._failed_config_hashes,
+                self._suppressed_config_hashes,
+            ):
+                for path in list(remembered):
+                    if path not in on_disk:
+                        remembered.pop(path)
+
+            managed = self._managed_daq_job_processes()
+            plan = plan_reload(managed, on_disk, ignore_paths)
+
+            result = ReloadResult(
+                timestamp=datetime.now().isoformat(),
+                dry_run=dry_run,
+                supervisor_config_changed=self._has_supervisor_config_changed(),
+            )
+
+            # Build (and so validate) every new config before touching any job
+            to_start: list[tuple[DAQJobProcess | None, DAQJobProcess]] = []
+            candidates = [(None, snap) for snap in plan.added] + list(plan.changed)
+            for old_process, snapshot in candidates:
+                path = snapshot.path
+                if self._suppressed_config_hashes.get(path) == snapshot.hash:
+                    # Stopped via CNC; stays stopped until the file changes
+                    continue
+                self._suppressed_config_hashes.pop(path, None)
+
+                if debounce and self._failed_config_hashes.get(path) == snapshot.hash:
+                    # Already reported; wait until the file changes
+                    continue
+
+                try:
+                    new_process = build_daq_job(
+                        snapshot.raw, self.config.info, config_path=path
+                    )
+                    self._check_unique_id_conflict(
+                        new_process,
+                        [p for p in managed if p is not old_process]
+                        + [p for _, p in to_start],
+                        plan.removed,
+                    )
+                except Exception as e:
+                    result.errors[path] = str(e)
+                    self._failed_config_hashes[path] = snapshot.hash
+                    continue
+
+                self._failed_config_hashes.pop(path, None)
+                (result.added if old_process is None else result.changed).append(path)
+                to_start.append((old_process, new_process))
+
+            result.removed = [
+                p.config_path for p in plan.removed if p.config_path is not None
+            ]
+
+            for path, error in result.errors.items():
+                self._logger.error(
+                    f"Could not reload DAQ job config '{path}', keeping the current job: {error}"
+                )
+
+            if dry_run:
+                return result
+
+            for process in plan.removed:
+                self._stop_daq_job(process, None, reason="Config file removed")
+
+            for old_process, new_process in to_start:
+                if old_process is None:
+                    self._start_after_pending_stop(new_process)
+                else:
+                    self._stop_daq_job(
+                        old_process, new_process, reason="Config file changed"
+                    )
+
+            if result.has_changes():
+                self.last_reload = result
+                if result.added or result.changed or result.removed:
+                    self._logger.info(
+                        f"Reloaded DAQ job configs: added={result.added}, "
+                        f"changed={result.changed}, removed={result.removed}"
+                    )
+
+            return result
+
+    def _check_unique_id_conflict(
+        self,
+        new_process: DAQJobProcess,
+        others: list[DAQJobProcess],
+        removed: list[DAQJobProcess],
+    ):
+        unique_id = getattr(new_process.config, "daq_job_unique_id", None)
+        if unique_id is None:
+            return
+        for other in others:
+            if other in removed:
+                continue
+            if getattr(other.config, "daq_job_unique_id", None) == unique_id:
+                raise ValueError(
+                    f"daq_job_unique_id '{unique_id}' is already used by "
+                    f"{other.config_path or other.daq_job_cls.__name__}"
+                )
+
+    def _start_managed_daq_job(self, daq_job_process: DAQJobProcess):
+        self._logger.info(
+            f"Starting {daq_job_process.daq_job_cls.__name__} from {daq_job_process.config_path}"
+        )
+        self._prepare_daq_job_process(daq_job_process)
+        self.daq_job_processes.append(start_daq_job(daq_job_process))
+
+    def _start_after_pending_stop(self, daq_job_process: DAQJobProcess):
+        """
+        Starts a job, unless a job from the same file is still stopping (its file was
+        removed and re-added); then it starts once that job has exited.
+        """
+        for pending in self._pending_stops:
+            if (
+                pending.replacement is None
+                and pending.daq_job_process.config_path == daq_job_process.config_path
+            ):
+                pending.replacement = daq_job_process
+                return
+        self._start_managed_daq_job(daq_job_process)
+
+    def _stop_daq_job(
+        self,
+        daq_job_process: DAQJobProcess,
+        replacement: DAQJobProcess | None,
+        reason: str,
+    ):
+        """
+        Stops a job on purpose and, once it has exited, starts `replacement` if given.
+
+        The old job always exits before the new one starts, so jobs that hold
+        exclusive resources (hardware handles, serial ports, open files) can be reloaded.
+        """
+        assert self.config is not None
+
+        # A crashed job waiting for its restart: cancel the restart
+        for schedule in self.restart_schedules:
+            if schedule.daq_job_process is daq_job_process:
+                self.restart_schedules.remove(schedule)
+                if replacement is not None:
+                    self._start_managed_daq_job(replacement)
+                return
+
+        # A replacement that has not started yet: swap or drop it
+        for pending in self._pending_stops:
+            if pending.replacement is daq_job_process:
+                pending.replacement = replacement
+                return
+
+        self._logger.info(
+            f"Stopping {daq_job_process.daq_job_cls.__name__} ({daq_job_process.config_path}): {reason}"
+        )
+        daq_job_process.stop_requested = True
+        if daq_job_process.daq_job_info is not None:
+            self.message_broker.send(
+                DAQJobMessageStop(
+                    reason=reason,
+                    topics={
+                        Topic.daq_job_direct(daq_job_process.daq_job_info.unique_id)
+                    },
+                )
+            )
+        self._pending_stops.append(
+            PendingDAQJobStop(
+                daq_job_process=daq_job_process,
+                deadline=datetime.now()
+                + timedelta(seconds=self.config.hot_reload.stop_timeout_seconds),
+                replacement=replacement,
+            )
+        )
+
+    def _process_pending_stops(self):
+        """Terminates jobs that did not stop in time and starts replacements of jobs that exited."""
+        still_pending: list[PendingDAQJobStop] = []
+        for pending in self._pending_stops:
+            process = pending.daq_job_process.process
+            is_alive = process is not None and process.is_alive()
+
+            if is_alive and process is not None and datetime.now() >= pending.deadline:
+                self._logger.warning(
+                    f"{pending.daq_job_process.daq_job_cls.__name__} did not stop in time, terminating it"
+                )
+                process.terminate()
+                process.join(timeout=2)
+                if process.is_alive():
+                    process.kill()
+                    process.join(timeout=2)
+                is_alive = process.is_alive()
+
+            if is_alive:
+                still_pending.append(pending)
+                continue
+
+            if pending.daq_job_process in self.daq_job_processes:
+                self.daq_job_processes.remove(pending.daq_job_process)
+            if pending.replacement is not None:
+                self._start_managed_daq_job(pending.replacement)
+
+        self._pending_stops = still_pending
+
+    def mark_daq_job_stopped_manually(self, daq_job_process: DAQJobProcess):
+        """
+        Marks a job as stopped on purpose (e.g. via CNC) so it is not restarted,
+        neither as a crash nor by hot reload, until its config file changes.
+        """
+        with self._jobs_lock:
+            daq_job_process.stop_requested = True
+            if daq_job_process.config_path and daq_job_process.config_hash:
+                self._suppressed_config_hashes[daq_job_process.config_path] = (
+                    daq_job_process.config_hash
+                )
+
+    def _read_supervisor_config_hash(self) -> str | None:
+        path = os.path.join(self._daq_job_config_path, SUPERVISOR_CONFIG_FILE_NAME)
+        try:
+            with open(path, "rb") as f:
+                return hash_config(f.read())
+        except OSError:
+            return None
+
+    def _has_supervisor_config_changed(self) -> bool:
+        current_hash = self._read_supervisor_config_hash()
+        if current_hash == self._supervisor_config_hash:
+            return False
+        if current_hash != self._warned_supervisor_config_hash:
+            self._warned_supervisor_config_hash = current_hash
+            self._logger.warning(
+                f"{SUPERVISOR_CONFIG_FILE_NAME} changed; it is not hot reloaded, restart the supervisor to apply it"
+            )
+        return True
 
     def warn_for_lack_of_daq_jobs(self):
         DAQ_JOB_ABSENT_WARNINGS = {

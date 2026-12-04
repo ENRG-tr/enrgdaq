@@ -16,6 +16,7 @@ from enrgdaq.cnc.handlers import (
     ReqListClientsHandler,
     ReqLogHandler,
     ReqPingHandler,
+    ReqReloadConfigsHandler,
     ReqRestartHandler,
     ReqRunCustomDAQJobHandler,
     ReqSendMessageHandler,
@@ -32,6 +33,7 @@ from enrgdaq.cnc.models import (
     CNCMessageLog,
     CNCMessageReqListClients,
     CNCMessageReqPing,
+    CNCMessageReqReloadConfigs,
     CNCMessageReqRestartDAQ,
     CNCMessageReqRunCustomDAQJob,
     CNCMessageReqSendMessage,
@@ -102,6 +104,7 @@ class SupervisorCNC:
             CNCMessageReqRunCustomDAQJob: ReqRunCustomDAQJobHandler(self),
             CNCMessageReqStopDAQJob: ReqStopDAQJobHandler(self),
             CNCMessageReqSendMessage: ReqSendMessageHandler(self),
+            CNCMessageReqReloadConfigs: ReqReloadConfigsHandler(self),
         }
 
         if self.is_server:

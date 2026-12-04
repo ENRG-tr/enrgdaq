@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from enrgdaq.cnc.models import (
     CNCMessageReqPing,
+    CNCMessageReqReloadConfigs,
     CNCMessageReqRestartDAQ,
     CNCMessageReqRunCustomDAQJob,
     CNCMessageReqSendMessage,
@@ -126,6 +127,17 @@ def start_rest_api(cnc_instance):
         msg = CNCMessageReqRunCustomDAQJob(
             config=request.config, restart_on_crash=request.restart_on_crash
         )
+        reply = execute_command(client_id, msg)
+        return Response(
+            content=msgspec.json.encode(reply), media_type="application/json"
+        )
+
+    class ReloadConfigsRequest(BaseModel):
+        dry_run: bool = False
+
+    @app.post("/clients/{client_id}/reload_configs")
+    def reload_configs_client(client_id: str, request: ReloadConfigsRequest):
+        msg = CNCMessageReqReloadConfigs(dry_run=request.dry_run)
         reply = execute_command(client_id, msg)
         return Response(
             content=msgspec.json.encode(reply), media_type="application/json"
