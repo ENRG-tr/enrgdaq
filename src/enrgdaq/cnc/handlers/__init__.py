@@ -3,6 +3,7 @@ from .heartbeat import HeartbeatHandler
 from .req_list_clients import ReqListClientsHandler
 from .req_log import ReqLogHandler
 from .req_ping import ReqPingHandler
+from .req_reload_configs import ReqReloadConfigsHandler
 from .req_restart_daq import ReqRestartHandler
 from .req_restart_daqjobs import ReqStopDAQJobsHandler
 from .req_run_custom_daqjob import ReqRunCustomDAQJobHandler
@@ -18,6 +19,7 @@ __all__ = [
     "ReqLogHandler",
     "ReqListClientsHandler",
     "ReqPingHandler",
+    "ReqReloadConfigsHandler",
     "ReqRestartHandler",
     "ReqStopDAQJobsHandler",
     "ReqRunCustomDAQJobHandler",

@@ -69,6 +69,21 @@ class SupervisorFederationConfig(Struct):
     remote_server_xsub_url: str | None = None
 
 
+class SupervisorHotReloadConfig(Struct):
+    """
+    Configuration for hot reloading DAQ job configs.
+
+    Attributes:
+        enabled (bool): Whether to watch the config directory for added, changed and removed job files.
+        poll_interval_seconds (float): Time in seconds between scans of the config directory.
+        stop_timeout_seconds (float): Time in seconds to wait for a job to stop before terminating it.
+    """
+
+    enabled: bool = False
+    poll_interval_seconds: float = 2.0
+    stop_timeout_seconds: float = 10.0
+
+
 class SupervisorConfig(Struct, kw_only=True):
     """
     A configuration class for a supervisor.
@@ -79,6 +94,7 @@ class SupervisorConfig(Struct, kw_only=True):
         federation (SupervisorFederationConfig | None): The configuration for cross-supervisor federation.
         ring_buffer_size_mb (int): Size of the shared memory ring buffer in MB for zero-copy message transfer.
         ring_buffer_slot_size_kb (int): Size of each slot in the ring buffer in KB.
+        hot_reload (SupervisorHotReloadConfig): The configuration for hot reloading DAQ job configs.
     """
 
     verbosity: LogVerbosity = LogVerbosity.INFO
@@ -89,6 +105,10 @@ class SupervisorConfig(Struct, kw_only=True):
     # Ring buffer configuration for zero-copy PyArrow message transfer
     ring_buffer_size_mb: int = 256
     ring_buffer_slot_size_kb: int = 1 * 1024
+
+    hot_reload: SupervisorHotReloadConfig = field(
+        default_factory=SupervisorHotReloadConfig
+    )
 
     def clone(self):
         return deepcopy(self)
@@ -111,3 +131,35 @@ class RestartScheduleInfo(Struct):
 
     job: str
     restart_at: str
+
+
+class ReloadResult(Struct, kw_only=True):
+    """
+    Result of a DAQ job config reload.
+
+    Attributes:
+        timestamp (str): ISO timestamp of the reload.
+        dry_run (bool): Whether the reload only computed the changes without applying them.
+        added (list[str]): Config files whose jobs were started.
+        changed (list[str]): Config files whose jobs were restarted with the new config.
+        removed (list[str]): Config files whose jobs were stopped.
+        errors (dict[str, str]): Config files that could not be applied, with the reason. Their old job keeps running.
+        supervisor_config_changed (bool): Whether supervisor.toml changed. It is not reloaded; restart the supervisor to apply it.
+    """
+
+    timestamp: str
+    dry_run: bool = False
+    added: list[str] = field(default_factory=list)
+    changed: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    errors: dict[str, str] = field(default_factory=dict)
+    supervisor_config_changed: bool = False
+
+    def has_changes(self) -> bool:
+        return bool(
+            self.added
+            or self.changed
+            or self.removed
+            or self.errors
+            or self.supervisor_config_changed
+        )

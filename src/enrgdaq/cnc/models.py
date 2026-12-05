@@ -4,7 +4,7 @@ from msgspec import Struct
 
 from enrgdaq.daq.jobs.handle_stats import DAQJobStatsDict
 from enrgdaq.daq.models import DAQJobInfo, DAQJobRemoteStatsDict
-from enrgdaq.models import RestartScheduleInfo, SupervisorInfo
+from enrgdaq.models import ReloadResult, RestartScheduleInfo, SupervisorInfo
 
 
 class SupervisorStatus(Struct):
@@ -17,6 +17,7 @@ class SupervisorStatus(Struct):
     daq_job_stats: dict[str, DAQJobStatsDict]
     daq_job_remote_stats: DAQJobRemoteStatsDict
     restart_schedules: list[RestartScheduleInfo]
+    last_reload: Optional[ReloadResult] = None
 
 
 class CNCMessage(Struct, tag=True, kw_only=True):
@@ -142,6 +143,20 @@ class CNCMessageResSendMessage(CNCMessage):
     jobs_notified: int = 0
 
 
+class CNCMessageReqReloadConfigs(CNCMessage):
+    """Request to hot reload DAQ job configs from the config directory."""
+
+    dry_run: bool = False  # If True, only report what would change
+
+
+class CNCMessageResReloadConfigs(CNCMessage):
+    """Response to reload configs request."""
+
+    success: bool
+    message: str
+    result: Optional[ReloadResult] = None
+
+
 class CNCMessageLog(CNCMessage):
     """Log message from client to server."""
 
@@ -178,5 +193,7 @@ CNCMessageType = Union[
     CNCMessageResStopDAQJob,
     CNCMessageReqSendMessage,
     CNCMessageResSendMessage,
+    CNCMessageReqReloadConfigs,
+    CNCMessageResReloadConfigs,
     CNCMessageLog,
 ]

@@ -55,6 +55,9 @@ ring_buffer_slot_size_kb = 1024
 | `cnc.rest_api_port` | int | `8000` | REST API port |
 | `ring_buffer_size_mb` | int | `256` | Shared memory ring buffer size in MB |
 | `ring_buffer_slot_size_kb` | int | `1024` | Size of each ring buffer slot in KB |
+| `hot_reload.enabled` | bool | `false` | Watch the config directory and apply job config changes without a restart (see [Hot reload](#hot-reload)) |
+| `hot_reload.poll_interval_seconds` | float | `2.0` | Time between scans of the config directory |
+| `hot_reload.stop_timeout_seconds` | float | `10.0` | Time to wait for a job to stop before it is terminated |
 
 ---
 
@@ -214,6 +217,63 @@ configs/run_42/
   csv_store.toml
   root_store.toml
 ```
+
+---
+
+## Hot reload
+
+DAQ job configs can be changed while the supervisor is running. Only the jobs whose
+files changed are touched; everything else keeps running.
+
+| Change on disk | What happens |
+|----------------|--------------|
+| New `.toml` file | Its job is started |
+| Edited `.toml` file | Its job is stopped, and once it has exited, started again with the new config |
+| Deleted `.toml` file | Its job is stopped and not restarted |
+| Renamed `.toml` file | Treated as a delete plus a new file |
+| Invalid `.toml` file | An error is logged and the current job keeps running; it is retried when the file changes |
+
+There are two ways to trigger a reload.
+
+**Polling.** Turn it on in `supervisor.toml`:
+
+```toml
+[hot_reload]
+enabled = true
+poll_interval_seconds = 2
+stop_timeout_seconds = 10
+```
+
+A file is only acted on once it looks the same on two scans in a row, so half-written
+files (editors, `scp`) are ignored until they are complete. With polling on, an invalid
+file at startup is skipped instead of stopping the supervisor.
+
+**On demand**, through the CNC REST API. This works whether polling is on or off:
+
+```bash
+# Show what would change
+curl -X POST http://localhost:8000/clients/<client_id>/reload_configs \
+  -H 'Content-Type: application/json' -d '{"dry_run": true}'
+
+# Apply it
+curl -X POST http://localhost:8000/clients/<client_id>/reload_configs \
+  -H 'Content-Type: application/json' -d '{"dry_run": false}'
+```
+
+The response lists the `added`, `changed` and `removed` files and any `errors`. The last
+reload that changed something is also shown as `last_reload` in the client status.
+
+Notes:
+
+- The old job always exits before the new one starts, so jobs holding hardware, serial
+  ports or open files can be reloaded. A job that does not stop within
+  `stop_timeout_seconds` is terminated.
+- A job stopped through the CNC `stop_daqjob` command stays stopped until its file changes.
+- Jobs started with `run_custom_daqjob` are not tied to a file and are never touched.
+- `supervisor.toml` itself is not reloaded. A change to it is logged, and you need to
+  restart the supervisor to apply it.
+- Only configs are reloaded, not Python code. Jobs are forked from the supervisor, so a
+  change to a job's code needs a full restart (`restart_daq`).
 
 ---
 
