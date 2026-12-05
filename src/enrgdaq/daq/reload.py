@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from enrgdaq.daq.base import DAQJobProcess
 from enrgdaq.daq.daq_job import hash_config, list_daq_job_config_files
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class ConfigSnapshot:
@@ -49,7 +51,7 @@ def scan_config_dir(job_config_dir: str) -> dict[str, ConfigSnapshot]:
             with open(path, "rb") as f:
                 raw = f.read()
         except OSError as e:
-            logging.debug(f"Could not read DAQ job config '{path}': {e}")
+            logger.debug(f"Could not read DAQ job config '{path}': {e}")
             continue
         snapshots[path] = ConfigSnapshot(path=path, raw=raw, hash=hash_config(raw))
     return snapshots

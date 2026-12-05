@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Tuple
+from typing import TYPE_CHECKING
 
 from enrgdaq.cnc.handlers.base import CNCMessageHandler
 from enrgdaq.cnc.models import (
@@ -27,7 +27,7 @@ class ReqReloadConfigsHandler(CNCMessageHandler):
 
     def handle(
         self, sender_identity: bytes, msg: CNCMessageReqReloadConfigs
-    ) -> Optional[Tuple[CNCMessage, bool]]:
+    ) -> tuple[CNCMessage, bool] | None:
         """
         Handles a reload configs request.
         :param sender_identity: The ZMQ identity of the message sender.
@@ -54,6 +54,6 @@ class ReqReloadConfigsHandler(CNCMessageHandler):
             ), True
 
         except Exception as e:
-            message = f"Error reloading configs: {str(e)}"
-            self._logger.error(message, exc_info=True)
+            message = f"Error reloading configs: {e!s}"
+            self._logger.exception(message)
             return CNCMessageResReloadConfigs(success=False, message=message), True

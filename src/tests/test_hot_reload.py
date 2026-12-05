@@ -5,6 +5,8 @@ import unittest
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
+import msgspec
+
 from enrgdaq.cnc.handlers.req_reload_configs import ReqReloadConfigsHandler
 from enrgdaq.cnc.models import CNCMessageReqReloadConfigs
 from enrgdaq.daq.daq_job import build_daq_job, hash_config, load_daq_jobs
@@ -98,7 +100,7 @@ class TestReloadHelpers(ConfigDirTestCase):
         self.write("good.toml", make_config())
         self.write("bad.toml", b"daq_job_type = ")
 
-        with self.assertRaises(Exception):
+        with self.assertRaises(msgspec.DecodeError):
             load_daq_jobs(self.config_dir, self.info)
 
         with patch("enrgdaq.daq.daq_job.logging"):

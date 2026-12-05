@@ -17,7 +17,7 @@ class SupervisorStatus(Struct):
     daq_job_stats: dict[str, DAQJobStatsDict]
     daq_job_remote_stats: DAQJobRemoteStatsDict
     restart_schedules: list[RestartScheduleInfo]
-    last_reload: Optional[ReloadResult] = None
+    last_reload: ReloadResult | None = None
 
 
 class CNCMessage(Struct, tag=True, kw_only=True):
@@ -154,7 +154,7 @@ class CNCMessageResReloadConfigs(CNCMessage):
 
     success: bool
     message: str
-    result: Optional[ReloadResult] = None
+    result: ReloadResult | None = None
 
 
 class CNCMessageLog(CNCMessage):

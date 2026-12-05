@@ -114,7 +114,9 @@ def load_daq_jobs(
         except Exception as e:
             if not skip_invalid:
                 raise
-            logging.error(f"Skipping invalid DAQ job config '{job_file}': {e}")
+            logging.getLogger(__name__).error(
+                f"Skipping invalid DAQ job config '{job_file}': {e}"
+            )
 
     return jobs
 

@@ -510,8 +510,8 @@ class Supervisor:
 
         try:
             self.reload_configs(debounce=True)
-        except Exception as e:
-            self._logger.error(f"Error while hot reloading configs: {e}", exc_info=True)
+        except Exception:
+            self._logger.exception("Error while hot reloading configs")
 
     def _managed_daq_job_processes(self) -> list[DAQJobProcess]:
         """
@@ -600,7 +600,7 @@ class Supervisor:
                         + [p for _, p in to_start],
                         plan.removed,
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - any invalid config is reported, not raised
                     result.errors[path] = str(e)
                     self._failed_config_hashes[path] = snapshot.hash
                     continue
