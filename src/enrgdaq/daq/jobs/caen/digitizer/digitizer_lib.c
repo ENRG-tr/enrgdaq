@@ -140,6 +140,7 @@ long filter_channel_waveforms(FilterWaveformsArgs_t args)
 
             args.out_buffer->channel[buf_index] = (uint8_t)ch;
             args.out_buffer->sample_index[buf_index] = (uint32_t)i;
+            args.out_buffer->value_adc[buf_index] = sample_value;
             args.out_buffer->value_mv[buf_index] = value_mv;
 
             sample_count++;
@@ -161,7 +162,7 @@ void *processing_thread_func(void *arg)
         //.trigger_time_tag = malloc(ACQ_BUFFER_SIZE * sizeof(uint32_t)),
         .channel = malloc(ACQ_BUFFER_SIZE * sizeof(uint8_t)),
         .sample_index = malloc(ACQ_BUFFER_SIZE * sizeof(uint32_t)),
-        //.value_lsb = malloc(ACQ_BUFFER_SIZE * sizeof(uint16_t)),
+        .value_adc = malloc(ACQ_BUFFER_SIZE * sizeof(uint16_t)),
         .value_mv = malloc(ACQ_BUFFER_SIZE * sizeof(int16_t)),
         .len = 0};
 
@@ -268,7 +269,7 @@ void *processing_thread_func(void *arg)
     fprintf(stdout, "Consumer thread shutting down.\n");
     free(acq_buffer.channel);
     free(acq_buffer.sample_index);
-    // free(acq_buffer.value_lsb);
+    free(acq_buffer.value_adc);
     free(acq_buffer.value_mv);
     // free(acq_buffer.pc_unix_ms_timestamp);
     free(acq_buffer.event_counter);
@@ -312,7 +313,9 @@ void run_acquisition(RunAcquisitionArgs_t *args)
     int channel_dc_offsets[CHANNEL_COUNT];
     for (int ch = 0; ch < CHANNEL_COUNT; ch++)
     {
-        CAEN_DGTZ_GetChannelDCOffset(args->handle, ch, &channel_dc_offsets[ch]);
+        uint32_t dc_offset = 0;
+        CAEN_DGTZ_GetChannelDCOffset(args->handle, (uint32_t)ch, &dc_offset);
+        channel_dc_offsets[ch] = (int)dc_offset;
         fflush(stdout);
     }
     args->channel_dc_offsets = channel_dc_offsets;

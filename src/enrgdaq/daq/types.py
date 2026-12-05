@@ -8,6 +8,7 @@ from enrgdaq.daq.jobs.handle_stats import DAQJobHandleStats
 from enrgdaq.daq.jobs.healthcheck import DAQJobHealthcheck
 from enrgdaq.daq.jobs.serve_http import DAQJobServeHTTP
 from enrgdaq.daq.jobs.store.csv import DAQJobStoreCSV
+from enrgdaq.daq.jobs.store.pyroot import DAQJobStorePyROOT
 from enrgdaq.daq.jobs.store.root import DAQJobStoreROOT
 from enrgdaq.daq.jobs.test_job import DAQJobTest
 from enrgdaq.utils.subclasses import all_subclasses
@@ -21,6 +22,7 @@ DAQ_JOB_TYPE_TO_CLASS: dict[str, type[DAQJob]] = {
     "test": DAQJobTest,
     "store_csv": DAQJobStoreCSV,
     "store_root": DAQJobStoreROOT,
+    "store_pyroot": DAQJobStorePyROOT,
     "serve_http": DAQJobServeHTTP,
     "handle_stats": DAQJobHandleStats,
     "handle_alerts": DAQJobHandleAlerts,

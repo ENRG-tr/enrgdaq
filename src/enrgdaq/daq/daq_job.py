@@ -67,6 +67,7 @@ def rebuild_daq_job(
         daq_job_process.daq_job_cls,
         daq_job_process.config,
         supervisor_info,
+        raw_config=daq_job_process.raw_config or "",
         log_queue=daq_job_process.log_queue,
     )
 

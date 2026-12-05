@@ -1,0 +1,24 @@
+daq_job_type = "DAQJobCAENDigitizer"
+
+# Adjust the connection and trigger settings for the board before starting.
+connection_type = "OPTICAL_LINK"
+link_number = "1"
+channel_enable_mask = 0b00000001
+record_length = 1024
+post_trigger_size = 80
+sw_trigger_mode = 1
+# ext_trigger_mode = 1
+# sw_trigger_interval_ms = 100
+
+# Use a new run number for each run.
+run_number = 1
+run_type = "physics"
+
+[waveform_store_config]
+target_local_supervisor = true
+
+[waveform_store_config.pyroot]
+file_path = "run_{run_number:06d}_raw.root"
+tree_name = "events"
+compression_type = "ZSTD"
+compression_level = 5

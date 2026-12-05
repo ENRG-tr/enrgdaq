@@ -44,6 +44,7 @@ class DAQJobStoreConfig(Struct, dict=True):
     Attributes:
         csv (Optional[DAQJobStoreConfigCSV]): CSV store configuration.
         root (Optional[DAQJobStoreConfigROOT]): ROOT store configuration.
+        pyroot (Optional[DAQJobStoreConfigPyROOT]): PyROOT store configuration.
         hdf5 (Optional[DAQJobStoreConfigHDF5]): HDF5 store configuration.
         mysql (Optional[DAQJobStoreConfigMySQL]): MySQL store configuration.
         redis (Optional[DAQJobStoreConfigRedis]): Redis store configuration.
@@ -55,6 +56,7 @@ class DAQJobStoreConfig(Struct, dict=True):
 
     csv: "Optional[DAQJobStoreConfigCSV]" = None
     root: "Optional[DAQJobStoreConfigROOT]" = None
+    pyroot: "Optional[DAQJobStoreConfigPyROOT]" = None
     hdf5: "Optional[DAQJobStoreConfigHDF5]" = None
     mysql: "Optional[DAQJobStoreConfigMySQL]" = None
     redis: "Optional[DAQJobStoreConfigRedis]" = None
@@ -286,6 +288,54 @@ class DAQJobStoreConfigROOT(DAQJobStoreConfigBase):
     tree_name: str
     compression_type: str = "ZSTD"
     compression_level: int = 5
+
+
+class DAQJobStoreConfigPyROOT(DAQJobStoreConfigBase):
+    """Configuration for the generic PyROOT store.
+
+    The writer owns the output file and writes Arrow tables to a named TTree.
+    If ``file_path`` already exists, a suffixed path is used instead of
+    overwriting the existing file.
+    """
+
+    file_path: str
+    """Output ROOT file path. Existing files are never overwritten."""
+
+    tree_name: str = "events"
+    """TTree that receives the Arrow table carried by this message."""
+
+    add_date: bool = False
+    """Prefix the output file name with the current date."""
+
+    compression_type: str = "ZSTD"
+    """ROOT compression algorithm: ZSTD, LZ4, ZLIB, or LZMA."""
+
+    compression_level: int = 5
+    """ROOT compression level (0-99; 0 means no compression)."""
+
+    text_objects: dict[str, str] = field(default_factory=dict)
+    """Named TObjString values for this file.
+
+    Each key is written once per file, normally in one startup message that
+    also carries the run information and the original configuration/format
+    description. Reusing a key is rejected, even if the value is identical.
+    """
+
+    expected_entries: dict[str, int] = field(default_factory=dict)
+    """Expected final row count for named trees.
+
+    When ``close_file`` is true these counts are checked before the final
+    table is written. A mismatch rejects the final table instead of storing a
+    misleading summary. The tree that receives the final table is counted with
+    this message's rows included.
+    """
+
+    close_file: bool = False
+    """Write this message as the final table, then close the output file.
+
+    The file is kept for later reading. Further messages for the same logical
+    output path are rejected.
+    """
 
 
 class DAQJobStoreConfigHDF5(DAQJobStoreConfigBase):

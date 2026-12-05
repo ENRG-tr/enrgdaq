@@ -49,7 +49,7 @@ typedef struct
     // uint32_t *trigger_time_tag;
     uint8_t *channel;
     uint32_t *sample_index;
-    // uint16_t *value_lsb;
+    uint16_t *value_adc;
     int16_t *value_mv;
 } WaveformSamples_t;
 

@@ -1,8 +1,8 @@
 # Storage Backends
 
-ENRGDAQ supports seven storage backends out of the box. Each is a
-separate DAQJob process that subscribes to store topics and flushes
-data to its destination.
+ENRGDAQ supports eight storage backends. Each runs as a separate DAQJob
+process. The PyROOT backend requires CERN ROOT with bindings for the same
+Python interpreter as the store job.
 
 ---
 
@@ -12,6 +12,7 @@ data to its destination.
 |---------|-----------|--------|----------|
 | CSV | `store_config.csv` | Text (comma-separated) | Quick inspection, spreadsheets, lightweight logging |
 | ROOT | `store_config.root` | Binary (CERN ROOT) | High-energy physics analysis, TTree-based workflows |
+| PyROOT | `store_config.pyroot` | Binary (CERN ROOT) | TTrees with native vector branches and file metadata |
 | HDF5 | `store_config.hdf5` | Binary (HDF5) | Large numerical datasets, hierarchical organization |
 | MySQL | `store_config.mysql` | Relational database | Long-term storage, SQL queries, web dashboards |
 | Redis | `store_config.redis` | In-memory key-value | Real-time dashboards, time-series, caching |
@@ -61,6 +62,53 @@ compression_level = 5
 - Compatible with CERN ROOT analysis frameworks
 - ZSTD compression with configurable level
 - Branch-per-key in the TTree
+
+---
+
+## PyROOT Store
+
+Start a `DAQJobStorePyROOT` job with `configs/examples/store_pyroot.toml`.
+The producer sends an Arrow table and sets `store_config.pyroot.file_path` and
+`tree_name` for the destination. The store writes one entry per Arrow row.
+Numeric and Boolean columns become ROOT leaves. String columns become
+`std::string` branches, and list columns become `std::vector` branches.
+
+The first table fixes the branch types for that tree. A typed empty table can
+create a tree with no entries. Use empty lists for empty vectors. The store
+rejects null values and schema changes instead of guessing their meaning.
+
+Multiple trees can share one file. To add named `TObjString` objects, set
+`text_objects` on the message that creates a metadata tree. An end-of-run
+message can set `expected_entries` to check row counts in other trees and
+`close_file` to close the shared file after a successful write.
+
+### CAEN raw recorder
+
+Use `configs/examples/caen_digitizer_pyroot.toml` for standard V1751/VX1751
+waveform acquisition. Set a new run number for each run. Start the PyROOT job
+before capture. Stop the digitizer job while the PyROOT job is still running,
+so PyROOT can receive the last batch and summary.
+
+- `events` stores the hardware header and one concatenated ADC vector per
+  trigger. `channelId` and `channelNSamples` locate each channel in that vector.
+  Neither software cut applies to raw recording. The hardware trigger still
+  applies. Existing non-PyROOT output keeps its previous filtering behavior.
+- The startup message writes `runInfo`, the input TOML as `daqConfig`, and
+  `formatDescription`. `runInfo` records available readbacks and requested
+  settings. The recorder omits unavailable metadata and does not create
+  an HV log or measure dead time.
+- The last message writes `runSummary` once. If the writer misses a counted
+  batch, it does not write a successful summary. An interrupted run can have
+  no summary. Check the summary and recorded counts before using the run.
+
+The event table uses the `triggerTimeTag` hardware word and a derived trigger
+time in `triggerTimeNs`. Neither field timestamps the first sample. For the
+standard waveform configuration, a raw tick is 8 ns; the tag resolution is
+16 ns. `pcTimeNs` is a Unix clock reading during readout.
+
+Measure the sustained trigger rate and file write rate on the target system
+before you use raw recording for a physics run. Raw recording sends more data
+than the filtered path. The PUB/SUB transport does not guarantee delivery.
 
 ---
 
