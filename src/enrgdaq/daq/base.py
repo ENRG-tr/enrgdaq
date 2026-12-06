@@ -589,6 +589,13 @@ class DAQJobProcess(msgspec.Struct, kw_only=True):
     log_queue: Any | None = None
     restart_on_crash: bool = True
 
+    config_path: str | None = None
+    """Absolute path of the .toml file this job was loaded from, None if it did not come from a file."""
+    config_hash: str | None = None
+    """sha256 of the raw config file contents, used by hot reload to detect changes."""
+    stop_requested: bool = False
+    """Set when the supervisor stops this job on purpose, so it is not restarted as if it crashed."""
+
     zmq_xpub_url: str | None = None
     zmq_xsub_url: str | None = None
 

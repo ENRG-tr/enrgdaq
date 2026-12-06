@@ -75,6 +75,9 @@ class ReqStopDAQJobHandler(CNCMessageHandler):
                 self._logger.warning(message)
                 return CNCMessageResStopDAQJob(success=False, message=message), True
 
+            # Keep it stopped: hot reload must not start it again
+            supervisor.mark_daq_job_stopped_manually(target_process)
+
             # Send a stop message to the DAQ job process
             assert target_process.daq_job_info is not None
             self.cnc.supervisor.message_broker.send(
