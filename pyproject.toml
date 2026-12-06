@@ -36,3 +36,8 @@ dev = ["pre-commit>=4.0.1", "ruff>=0.6.9", "snakeviz>=2.2.2"]
 [tool.uv.sources]
 n1081b-sdk = { git = "https://github.com/ENRG-tr/N1081B-SDK-Python.git" }
 lywsd03mmc-client = { git = "https://github.com/furkan-bilgin/lywsd03mmc-client.git" }
+
+[tool.ruff.lint]
+# Pin the rule set the project was written against; newer Ruff releases
+# enable many more rules by default, which made CI fail on existing code.
+select = ["E4", "E7", "E9", "F"]
