@@ -2,7 +2,7 @@
 #    uv export --no-hashes --output-file=requirements.txt
 annotated-doc==0.0.4
 annotated-types==0.7.0
-anyio==4.11.0
+anyio==4.14.2
 async-to-sync==0.2.3
 awkward==2.8.10
 awkward-cpp==50
