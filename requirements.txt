@@ -24,7 +24,7 @@ h11==0.16.0
 h5py==3.15.1
 hiredis==3.0.0
 humanfriendly==10.0
-idna==3.11
+idna==3.15
 kiwisolver==1.4.8
 lywsd03mmc-client @ git+https://github.com/furkan-bilgin/lywsd03mmc-client.git@cf505e3cda69d0e481c2db17bec14265fdedabeb
 lz4==4.4.5
